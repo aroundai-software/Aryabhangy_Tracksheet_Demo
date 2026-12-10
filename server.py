@@ -213,6 +213,8 @@ def init_db():
                 payment_mode TEXT NOT NULL DEFAULT '',
                 vas TEXT NOT NULL DEFAULT '[]',
                 items TEXT NOT NULL DEFAULT '',
+                bill_date TEXT NOT NULL DEFAULT '',
+                tally_checked TEXT NOT NULL DEFAULT '',
                 remarks TEXT NOT NULL DEFAULT '',
                 repeat_complaint INTEGER NOT NULL DEFAULT 0,
                 day_serial INTEGER NOT NULL DEFAULT 1,
@@ -224,6 +226,10 @@ def init_db():
         columns = {row[1] for row in con.execute("PRAGMA table_info(job_cards)")}
         if "items" not in columns:
             con.execute("ALTER TABLE job_cards ADD COLUMN items TEXT NOT NULL DEFAULT ''")
+        if "bill_date" not in columns:
+            con.execute("ALTER TABLE job_cards ADD COLUMN bill_date TEXT NOT NULL DEFAULT ''")
+        if "tally_checked" not in columns:
+            con.execute("ALTER TABLE job_cards ADD COLUMN tally_checked TEXT NOT NULL DEFAULT ''")
         if "source_row_id" not in columns:
             con.execute("ALTER TABLE job_cards ADD COLUMN source_row_id INTEGER")
         con.execute(
@@ -296,6 +302,15 @@ def add_live_cards(cards):
     return added
 
 
+def _stored_text(row, name):
+    """A column added after the first database. Older rows read as blank."""
+    try:
+        value = row[name]
+    except (KeyError, IndexError):
+        return ""
+    return value or ""
+
+
 def row_dict(row):
     vas = json.loads(row["vas"] or "[]")
     return {
@@ -321,6 +336,8 @@ def row_dict(row):
         "payment_mode": row["payment_mode"],
         "vas": vas,
         "items": row["items"] or "",
+        "bill_date": _stored_text(row, "bill_date"),
+        "tally_checked": _stored_text(row, "tally_checked"),
         "remarks": row["remarks"],
         "repeat_complaint": bool(row["repeat_complaint"]),
         "day_serial": row["day_serial"],
@@ -707,9 +724,9 @@ def matching_fill_rows(rows, card):
 
 
 def fill_cards(con, cards):
-    """Write Bill, Labour, Spares, Total, VAS, and Items onto matching practice rows.
+    """Write Bill, Labour, Spares, Total, VAS, and the two compare dates.
 
-    Delivered rows stay locked. Other columns are left as they are.
+    Items already on the card stay. Delivered rows stay locked.
     """
     results = []
     updated = 0
@@ -735,16 +752,31 @@ def _fill_one(con, card):
     spares = _amount(card.get("spares"))
     total = _amount(card.get("total"))
     vas = json.dumps(_vas_names(card.get("vas")))
-    items = item_text(card.get("items"), 4000)
+    bill_date = text(card.get("bill_date"), 80)
+    tally_checked = text(card.get("tally_checked"), 80)
     now = datetime.now().isoformat(timespec="seconds")
+    assignments = [
+        "bill_number = ?",
+        "labour = ?",
+        "spares = ?",
+        "bill_amount = ?",
+        "vas = ?",
+        "updated_at = ?",
+    ]
     for row in open_rows:
+        values = [bill, labour, spares, total, vas, now]
+        if bill_date:
+            assignments_for_row = assignments + ["bill_date = ?"]
+            values.append(bill_date)
+        else:
+            assignments_for_row = list(assignments)
+        if tally_checked:
+            assignments_for_row.append("tally_checked = ?")
+            values.append(tally_checked)
+        values.append(row["id"])
         con.execute(
-            """
-            UPDATE job_cards
-            SET bill_number = ?, labour = ?, spares = ?, bill_amount = ?, vas = ?, items = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (bill, labour, spares, total, vas, items, now, row["id"]),
+            f"UPDATE job_cards SET {', '.join(assignments_for_row)} WHERE id = ?",
+            values,
         )
     return len(open_rows)
 

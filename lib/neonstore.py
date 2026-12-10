@@ -17,7 +17,16 @@ def connect():
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
         raise RuntimeError("DATABASE_URL is not set.")
-    return psycopg2.connect(url, connect_timeout=20)
+    connection = psycopg2.connect(url, connect_timeout=20)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS bill_date TEXT NOT NULL DEFAULT ''"
+        )
+        cursor.execute(
+            "ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS tally_checked TEXT NOT NULL DEFAULT ''"
+        )
+    connection.commit()
+    return connection
 
 
 def _iso(value):
@@ -59,6 +68,8 @@ def as_card(row):
         "payment_mode": row["payment_mode"] or "",
         "vas": vas,
         "items": row["items"] or "",
+        "bill_date": row.get("bill_date") or "",
+        "tally_checked": row.get("tally_checked") or "",
         "remarks": row["remarks"] or "",
         "repeat_complaint": bool(row["repeat_complaint"]),
         "day_serial": row["day_serial"],
@@ -284,7 +295,10 @@ def update_card(card_id, payload):
 
 
 def fill_cards(cards):
-    """Save Bill #, Labour, Spares, Total, VAS, and Items. Other columns stay."""
+    """Save Bill #, Labour, Spares, Total, VAS, and the two compare dates.
+
+    Items already on the card stay.
+    """
     results = []
     updated = 0
     with connect() as connection:
@@ -315,16 +329,28 @@ def _fill_one(cursor, card):
     spares = server._amount(card.get("spares"))
     total = server._amount(card.get("total"))
     vas = server._vas_names(card.get("vas"))
-    items = server.item_text(card.get("items"), 4000)
+    bill_date = server.text(card.get("bill_date"), 80)
+    tally_checked = server.text(card.get("tally_checked"), 80)
     for row in open_rows:
+        assignments = [
+            "bill_number = %s",
+            "labour = %s",
+            "spares = %s",
+            "bill_amount = %s",
+            "vas = %s",
+            "updated_at = NOW()",
+        ]
+        values = [bill, labour, spares, total, Json(vas)]
+        if bill_date:
+            assignments.insert(-1, "bill_date = %s")
+            values.append(bill_date)
+        if tally_checked:
+            assignments.insert(-1, "tally_checked = %s")
+            values.append(tally_checked)
+        values.append(row["id"])
         cursor.execute(
-            """
-            UPDATE job_cards
-            SET bill_number = %s, labour = %s, spares = %s, bill_amount = %s,
-                vas = %s, items = %s, updated_at = NOW()
-            WHERE id = %s
-            """,
-            (bill, labour, spares, total, Json(vas), items, row["id"]),
+            f"UPDATE job_cards SET {', '.join(assignments)} WHERE id = %s",
+            values,
         )
     return len(open_rows)
 

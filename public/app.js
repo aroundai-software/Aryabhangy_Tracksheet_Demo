@@ -139,6 +139,8 @@ function fieldValue(card, key) {
     Total: totalOf(card),
     "Payment Mode": card.payment_mode,
     Items: card.items,
+    "Bill Date": card.bill_date,
+    "Tally Checked": card.tally_checked,
     "Complaints / Remarks": card.remarks,
     "Day Serial": card.day_serial,
   };
@@ -355,8 +357,8 @@ function markSort() {
   });
 }
 
-const COL_FLOOR = [52, 86, 120, 110, 120, 110, 168, 56, 176, 110, 96, 168, 196, 180, 240, 110, 118, 118, 96, 112, 240, 46];
-const COL_HEADER = ["#", "JC", "DATE", "REG", "CUSTOMER", "MODEL", "SERVICE", "RPT", "BOOKING", "ADVISER", "TECH", "FINAL INSP", "STATUS", "VAS", "ITEMS", "BILL #", "LABOUR (₹)", "SPARES (₹)", "PAY", "TOTAL (₹)", "REMARKS", ""];
+const COL_FLOOR = [52, 86, 120, 110, 120, 110, 168, 56, 176, 110, 96, 168, 196, 180, 240, 110, 118, 118, 96, 112, 128, 140, 240, 46];
+const COL_HEADER = ["#", "JC", "DATE", "REG", "CUSTOMER", "MODEL", "SERVICE", "RPT", "BOOKING", "ADVISER", "TECH", "FINAL INSP", "STATUS", "VAS", "ITEMS", "BILL #", "LABOUR (₹)", "SPARES (₹)", "PAY", "TOTAL (₹)", "BILL DATE", "TALLY CHECKED", "REMARKS", ""];
 const FIT_KEYS = {
   3: "registration",
   4: "customer_name",
@@ -440,6 +442,8 @@ function rowHtml(card) {
       ${cell("Spares", money(card.spares) || "—", " num")}
       ${cell("Payment Mode", esc(card.payment_mode || "—"))}
       <td class="num">${money(totalOf(card)) || "—"}</td>
+      <td>${esc(card.bill_date || "—")}</td>
+      <td>${esc(card.tally_checked || "—")}</td>
       <td class="cell remarks" data-field="Complaints / Remarks" title="${esc(card.remarks)}">${esc(card.remarks || "—")}</td>
       <td>${locked ? "" : '<button type="button" class="jc-del" title="Delete">×</button>'}</td>
     </tr>`;
@@ -447,7 +451,7 @@ function rowHtml(card) {
 
 function padRow(height) {
   if (height <= 0) return "";
-  return `<tr class="v-pad"><td colspan="22" style="height:${height}px"></td></tr>`;
+  return `<tr class="v-pad"><td colspan="24" style="height:${height}px"></td></tr>`;
 }
 
 function paintWindow(reset, force) {
@@ -456,7 +460,7 @@ function paintWindow(reset, force) {
   const body = $("grid-body");
   if (!force && !reset && body.querySelector(".cell-edit")) return;
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="22"><div class="loading">No job cards match these filters.</div></td></tr>`;
+    body.innerHTML = `<tr><td colspan="24"><div class="loading">No job cards match these filters.</div></td></tr>`;
     view.start = -1;
     view.end = -1;
     $("grid-count").textContent = "0 job cards";
@@ -764,14 +768,14 @@ function drawFs() {
 
 function exportRows() {
   const rows = visibleCards();
-  const headers = ["#", "JC", "Date", "Reg", "Customer", "Model", "Service", "RPT", "Booking", "Adviser", "Tech", "Final Insp", "Status", "VAS", "Items", "Bill #", "Labour", "Spares", "Pay", "Total", "Remarks"];
+  const headers = ["#", "JC", "Date", "Reg", "Customer", "Model", "Service", "RPT", "Booking", "Adviser", "Tech", "Final Insp", "Status", "VAS", "Items", "Bill #", "Labour", "Spares", "Pay", "Total", "Bill Date", "Tally Checked", "Remarks"];
   const lines = [headers.join(",")];
   rows.forEach((card) => {
     const values = [
       card.day_serial, card.jc_number, card.on_date, card.registration, card.customer_name,
       card.model, card.service_type, card.repeat_complaint ? "Yes" : "", card.booking_source, card.adviser,
       card.technician, card.final_inspection, card.status, (card.vas || []).join("; "), card.items || "", card.bill_number,
-      card.labour ?? "", card.spares ?? "", card.payment_mode, totalOf(card) ?? "", card.remarks,
+      card.labour ?? "", card.spares ?? "", card.payment_mode, totalOf(card) ?? "", card.bill_date || "", card.tally_checked || "", card.remarks,
     ];
     lines.push(values.map((value) => `"${String(value ?? "").replace(/"/g, '""')}"`).join(","));
   });
@@ -1108,5 +1112,5 @@ tick();
 setInterval(tick, 30000);
 bind();
 load().catch((error) => {
-  $("grid-body").innerHTML = `<tr><td colspan="22"><div class="loading">${esc(error.message)}</div></td></tr>`;
+  $("grid-body").innerHTML = `<tr><td colspan="24"><div class="loading">${esc(error.message)}</div></td></tr>`;
 });

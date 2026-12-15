@@ -1259,9 +1259,12 @@ function renderVouchers() {
 tick();
 setInterval(tick, 30000);
 setInterval(() => {
-  if (state.view !== "vouchers") return;
   if (document.visibilityState !== "visible") return;
-  refreshVouchersQuiet();
+  if (state.view === "vouchers") {
+    refreshVouchersQuiet();
+    return;
+  }
+  refreshChanges();
 }, 15000);
 bind();
 load().catch((error) => {

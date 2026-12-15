@@ -1079,12 +1079,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.create_card()
                 return
             if method == "POST" and path == "/api/local/fill":
+                self.require_token()
                 self.fill_request()
                 return
             if method == "GET" and path == "/api/local/vouchers":
                 self.send_json(200, list_vouchers())
                 return
             if method == "POST" and path == "/api/local/vouchers":
+                self.require_token()
                 self.vouchers_request()
                 return
             if method == "POST" and path == "/api/local/sync":

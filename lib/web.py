@@ -102,6 +102,7 @@ def changes_get(handler):
 
 
 def fill_post(handler):
+    require_write_token(handler)
     body = read_body(handler, limit=8_000_000)
     cards = body.get("cards") if isinstance(body, dict) else None
     if not isinstance(cards, list) or not cards:
@@ -116,6 +117,7 @@ def vouchers_get(handler):
 
 
 def vouchers_post(handler):
+    require_write_token(handler)
     body = read_body(handler, limit=8_000_000)
     vouchers = body.get("vouchers") if isinstance(body, dict) else None
     if not isinstance(vouchers, list) or not vouchers:
@@ -139,15 +141,18 @@ def meta_get(handler):
     send_json(handler, 200, server.meta())
 
 
-def fields_get(handler):
+def require_write_token(handler):
     if handler.headers.get("Authorization", "") != "Token " + server.TOKEN:
         raise PermissionError("The local token was not accepted.")
+
+
+def fields_get(handler):
+    require_write_token(handler)
     send_json(handler, 200, server.field_list())
 
 
 def rows_get(handler):
-    if handler.headers.get("Authorization", "") != "Token " + server.TOKEN:
-        raise PermissionError("The local token was not accepted.")
+    require_write_token(handler)
     params = query(handler)
     found = neonstore.read_page(params)
     start = (found["page"] - 1) * found["size"]

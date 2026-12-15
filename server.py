@@ -65,6 +65,7 @@ BOOKINGS = [
     "Insurance Claim",
 ]
 STATUSES = ["Received", "Pending", "Delivered", "Cancelled"]
+VOUCHER_STATUSES = ["Matched", "No job card", "Check manually"]
 INSPECTIONS = ["OK", "Not OK"]
 PAYMENTS = [
     "Cash",
@@ -162,6 +163,7 @@ SELECTS = {
     "Claim": CLAIMS,
     "Serviced At": BRANCHES,
     "VAS Canvassed": VAS_OPTIONS,
+    "Voucher Status": VOUCHER_STATUSES,
 }
 
 
@@ -237,6 +239,35 @@ def init_db():
         )
         con.execute(
             "CREATE INDEX IF NOT EXISTS job_cards_updated_at ON job_cards(updated_at)"
+        )
+        con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tally_vouchers (
+                id INTEGER PRIMARY KEY,
+                voucher_number TEXT NOT NULL,
+                on_date TEXT NOT NULL DEFAULT '',
+                branch TEXT NOT NULL,
+                voucher_type TEXT NOT NULL DEFAULT '',
+                party TEXT NOT NULL DEFAULT '',
+                registration TEXT NOT NULL DEFAULT '',
+                jc_number TEXT NOT NULL DEFAULT '',
+                job_card_row INTEGER,
+                labour REAL,
+                spares REAL,
+                total REAL,
+                ledger_lines TEXT NOT NULL DEFAULT '',
+                item_lines TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                read_at TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                UNIQUE (voucher_number, branch)
+            )
+            """
+        )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS tally_vouchers_branch_date "
+            "ON tally_vouchers(branch, on_date, id)"
         )
 
 
@@ -431,6 +462,7 @@ def meta():
         "services": SERVICES,
         "bookings": BOOKINGS,
         "statuses": STATUSES,
+        "voucher_statuses": VOUCHER_STATUSES,
         "inspections": INSPECTIONS,
         "payments": PAYMENTS,
         "claims": CLAIMS,
@@ -743,6 +775,166 @@ def fill_cards(con, cards):
     return {"updated": updated, "results": results}
 
 
+def voucher_row_dict(row):
+    return {
+        "id": row["id"],
+        "voucher_number": row["voucher_number"],
+        "on_date": row["on_date"] or "",
+        "branch": row["branch"],
+        "voucher_type": row["voucher_type"] or "",
+        "party": row["party"] or "",
+        "registration": row["registration"] or "",
+        "jc_number": row["jc_number"] or "",
+        "job_card_row": row["job_card_row"],
+        "labour": row["labour"],
+        "spares": row["spares"],
+        "total": row["total"],
+        "ledger_lines": row["ledger_lines"] or "",
+        "item_lines": row["item_lines"] or "",
+        "status": row["status"] or "",
+        "note": row["note"] or "",
+        "read_at": row["read_at"] or "",
+        "updated_at": row["updated_at"] or "",
+    }
+
+
+def _voucher_job_card_row(value):
+    if value in (None, ""):
+        return None
+    try:
+        row_id = int(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Job Card Row must be a number.") from error
+    return row_id if row_id > 0 else None
+
+
+def clean_voucher_payload(item):
+    """Map Compare/Baserow field names onto a demo voucher row."""
+    if not isinstance(item, dict):
+        raise ValueError("Each voucher must be an object.")
+    number = text(item.get("Voucher Number") or item.get("voucher_number"), 80)
+    if not number:
+        raise ValueError("Voucher Number is required.")
+    branch = one_of(
+        item.get("Branch") or item.get("branch"),
+        BRANCHES,
+        "Branch",
+        required=True,
+    )
+    status_raw = text(item.get("Status") or item.get("status"), 40)
+    status = ""
+    if status_raw:
+        status = one_of(status_raw, VOUCHER_STATUSES, "Status")
+    return {
+        "voucher_number": number,
+        "on_date": text(item.get("Date") or item.get("on_date"), 40),
+        "branch": branch,
+        "voucher_type": text(item.get("Voucher Type") or item.get("voucher_type"), 80),
+        "party": text(item.get("Party") or item.get("party"), 120),
+        "registration": text(item.get("Registration") or item.get("registration"), 40),
+        "jc_number": text(item.get("JC Number") or item.get("jc_number"), 40),
+        "job_card_row": _voucher_job_card_row(
+            item.get("Job Card Row") if "Job Card Row" in item else item.get("job_card_row")
+        ),
+        "labour": _amount(item.get("Labour") if "Labour" in item else item.get("labour")),
+        "spares": _amount(item.get("Spares") if "Spares" in item else item.get("spares")),
+        "total": _amount(item.get("Total") if "Total" in item else item.get("total")),
+        "ledger_lines": item_text(
+            item.get("Ledger Lines") or item.get("ledger_lines"), 20000
+        ),
+        "item_lines": item_text(item.get("Item Lines") or item.get("item_lines"), 20000),
+        "status": status,
+        "note": item_text(item.get("Note") or item.get("note"), 4000),
+        "read_at": text(item.get("Read At") or item.get("read_at"), 80),
+    }
+
+
+def upsert_vouchers(con, vouchers):
+    """Create or update by Voucher Number + Branch. Matches live table 880."""
+    results = []
+    updated = 0
+    now = datetime.now().isoformat(timespec="seconds")
+    for raw in vouchers or []:
+        number = text(
+            (raw or {}).get("Voucher Number") if isinstance(raw, dict) else "",
+            80,
+        ) or text((raw or {}).get("voucher_number") if isinstance(raw, dict) else "", 80)
+        branch = text((raw or {}).get("Branch") if isinstance(raw, dict) else "", 80) or text(
+            (raw or {}).get("branch") if isinstance(raw, dict) else "", 80
+        )
+        key = {"voucher_number": number, "branch": branch}
+        try:
+            item = clean_voucher_payload(raw)
+            con.execute(
+                """
+                INSERT INTO tally_vouchers (
+                    voucher_number, on_date, branch, voucher_type, party, registration,
+                    jc_number, job_card_row, labour, spares, total, ledger_lines,
+                    item_lines, status, note, read_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(voucher_number, branch) DO UPDATE SET
+                    on_date = excluded.on_date,
+                    voucher_type = excluded.voucher_type,
+                    party = excluded.party,
+                    registration = excluded.registration,
+                    jc_number = excluded.jc_number,
+                    job_card_row = excluded.job_card_row,
+                    labour = excluded.labour,
+                    spares = excluded.spares,
+                    total = excluded.total,
+                    ledger_lines = excluded.ledger_lines,
+                    item_lines = excluded.item_lines,
+                    status = excluded.status,
+                    note = excluded.note,
+                    read_at = excluded.read_at,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    item["voucher_number"],
+                    item["on_date"],
+                    item["branch"],
+                    item["voucher_type"],
+                    item["party"],
+                    item["registration"],
+                    item["jc_number"],
+                    item["job_card_row"],
+                    item["labour"],
+                    item["spares"],
+                    item["total"],
+                    item["ledger_lines"],
+                    item["item_lines"],
+                    item["status"],
+                    item["note"],
+                    item["read_at"],
+                    now,
+                ),
+            )
+        except ValueError as error:
+            results.append({**key, "ok": False, "error": str(error)})
+            continue
+        updated += 1
+        results.append(
+            {
+                "ok": True,
+                "voucher_number": item["voucher_number"],
+                "branch": item["branch"],
+            }
+        )
+    return {"updated": updated, "results": results}
+
+
+def list_vouchers():
+    with connect() as con:
+        rows = con.execute(
+            """
+            SELECT * FROM tally_vouchers
+            ORDER BY on_date DESC, branch, voucher_number, id
+            """
+        ).fetchall()
+    vouchers = [voucher_row_dict(row) for row in rows]
+    return {"vouchers": vouchers, "total": len(vouchers)}
+
+
 def _fill_one(con, card):
     jc = norm_jc(card.get("jc_number") or card.get("job_card"))
     rows = con.execute("SELECT * FROM job_cards WHERE jc_number = ?", (jc,)).fetchall()
@@ -889,6 +1081,12 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/local/fill":
                 self.fill_request()
                 return
+            if method == "GET" and path == "/api/local/vouchers":
+                self.send_json(200, list_vouchers())
+                return
+            if method == "POST" and path == "/api/local/vouchers":
+                self.vouchers_request()
+                return
             if method == "POST" and path == "/api/local/sync":
                 self.sync_new_cards()
                 return
@@ -933,6 +1131,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("That update is too large.")
         with connect() as con:
             summary = fill_cards(con, cards)
+            con.commit()
+        self.send_json(200, summary)
+
+    def vouchers_request(self):
+        body = self.read_body(limit=8_000_000)
+        vouchers = body.get("vouchers") if isinstance(body, dict) else None
+        if not isinstance(vouchers, list) or not vouchers:
+            raise ValueError("Choose at least one voucher.")
+        if len(vouchers) > 2000:
+            raise ValueError("That update is too large.")
+        with connect() as con:
+            summary = upsert_vouchers(con, vouchers)
             con.commit()
         self.send_json(200, summary)
 

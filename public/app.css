@@ -31,6 +31,49 @@ input, select, textarea { font: inherit; }
   margin-right: 8px;
 }
 .brand small { color: #64748b; font-weight: 600; margin-left: 8px; font-size: 12px; }
+.top-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 18px;
+}
+.top-nav-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.top-nav-btn:hover { background: #f8fafc; color: #0f172a; }
+.top-nav-btn.on {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b81a20;
+}
+.view { display: none; }
+.view.on { display: block; }
+#voucher-scroll { overflow: auto; max-height: calc(100vh - 220px); }
+#voucher-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+#voucher-table th, #voucher-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+#voucher-table th {
+  position: sticky;
+  top: 0;
+  background: #f8fafc;
+  z-index: 1;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  color: #64748b;
+}
+#voucher-table td.wrap { white-space: pre-wrap; max-width: 220px; }
 .topbar .right {
   margin-left: auto;
   display: flex;

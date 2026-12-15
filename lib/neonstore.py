@@ -25,6 +25,37 @@ def connect():
         cursor.execute(
             "ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS tally_checked TEXT NOT NULL DEFAULT ''"
         )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tally_vouchers (
+                id BIGSERIAL PRIMARY KEY,
+                voucher_number TEXT NOT NULL,
+                on_date TEXT NOT NULL DEFAULT '',
+                branch TEXT NOT NULL,
+                voucher_type TEXT NOT NULL DEFAULT '',
+                party TEXT NOT NULL DEFAULT '',
+                registration TEXT NOT NULL DEFAULT '',
+                jc_number TEXT NOT NULL DEFAULT '',
+                job_card_row INTEGER,
+                labour DOUBLE PRECISION,
+                spares DOUBLE PRECISION,
+                total DOUBLE PRECISION,
+                ledger_lines TEXT NOT NULL DEFAULT '',
+                item_lines TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                read_at TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (voucher_number, branch)
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE INDEX IF NOT EXISTS tally_vouchers_branch_date
+            ON tally_vouchers (branch, on_date, id)
+            """
+        )
     connection.commit()
     return connection
 
@@ -315,6 +346,129 @@ def fill_cards(cards):
                 results.append({"job_card": jc_text, "key": key, "ok": True, "rows": count})
         connection.commit()
     return {"updated": updated, "results": results}
+
+
+def as_voucher(row):
+    return {
+        "id": row["id"],
+        "voucher_number": row["voucher_number"],
+        "on_date": row["on_date"] or "",
+        "branch": row["branch"],
+        "voucher_type": row["voucher_type"] or "",
+        "party": row["party"] or "",
+        "registration": row["registration"] or "",
+        "jc_number": row["jc_number"] or "",
+        "job_card_row": row["job_card_row"],
+        "labour": _money(row["labour"]),
+        "spares": _money(row["spares"]),
+        "total": _money(row["total"]),
+        "ledger_lines": row["ledger_lines"] or "",
+        "item_lines": row["item_lines"] or "",
+        "status": row["status"] or "",
+        "note": row["note"] or "",
+        "read_at": row["read_at"] or "",
+        "updated_at": _iso_stamp(row["updated_at"]) if row.get("updated_at") is not None else "",
+    }
+
+
+def upsert_vouchers(vouchers):
+    """Create or update by Voucher Number + Branch (demo mirror of Baserow 880)."""
+    results = []
+    updated = 0
+    with connect() as connection:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            for raw in vouchers or []:
+                number = server.text(
+                    (raw or {}).get("Voucher Number") if isinstance(raw, dict) else "",
+                    80,
+                ) or server.text(
+                    (raw or {}).get("voucher_number") if isinstance(raw, dict) else "",
+                    80,
+                )
+                branch = server.text(
+                    (raw or {}).get("Branch") if isinstance(raw, dict) else "",
+                    80,
+                ) or server.text(
+                    (raw or {}).get("branch") if isinstance(raw, dict) else "",
+                    80,
+                )
+                key = {"voucher_number": number, "branch": branch}
+                try:
+                    item = server.clean_voucher_payload(raw)
+                    cursor.execute(
+                        """
+                        INSERT INTO tally_vouchers (
+                            voucher_number, on_date, branch, voucher_type, party,
+                            registration, jc_number, job_card_row, labour, spares,
+                            total, ledger_lines, item_lines, status, note, read_at,
+                            updated_at
+                        ) VALUES (
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            NOW()
+                        )
+                        ON CONFLICT (voucher_number, branch) DO UPDATE SET
+                            on_date = EXCLUDED.on_date,
+                            voucher_type = EXCLUDED.voucher_type,
+                            party = EXCLUDED.party,
+                            registration = EXCLUDED.registration,
+                            jc_number = EXCLUDED.jc_number,
+                            job_card_row = EXCLUDED.job_card_row,
+                            labour = EXCLUDED.labour,
+                            spares = EXCLUDED.spares,
+                            total = EXCLUDED.total,
+                            ledger_lines = EXCLUDED.ledger_lines,
+                            item_lines = EXCLUDED.item_lines,
+                            status = EXCLUDED.status,
+                            note = EXCLUDED.note,
+                            read_at = EXCLUDED.read_at,
+                            updated_at = NOW()
+                        """,
+                        (
+                            item["voucher_number"],
+                            item["on_date"],
+                            item["branch"],
+                            item["voucher_type"],
+                            item["party"],
+                            item["registration"],
+                            item["jc_number"],
+                            item["job_card_row"],
+                            item["labour"],
+                            item["spares"],
+                            item["total"],
+                            item["ledger_lines"],
+                            item["item_lines"],
+                            item["status"],
+                            item["note"],
+                            item["read_at"],
+                        ),
+                    )
+                except ValueError as error:
+                    results.append({**key, "ok": False, "error": str(error)})
+                    continue
+                updated += 1
+                results.append(
+                    {
+                        "ok": True,
+                        "voucher_number": item["voucher_number"],
+                        "branch": item["branch"],
+                    }
+                )
+        connection.commit()
+    return {"updated": updated, "results": results}
+
+
+def list_vouchers():
+    with connect() as connection:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT * FROM tally_vouchers
+                ORDER BY on_date DESC, branch, voucher_number, id
+                """
+            )
+            rows = cursor.fetchall()
+    vouchers = [as_voucher(row) for row in rows]
+    return {"vouchers": vouchers, "total": len(vouchers)}
 
 
 def _fill_one(cursor, card):

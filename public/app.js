@@ -33,6 +33,12 @@ const FS_FIELDS = [
 const state = {
   meta: null,
   cards: [],
+  vouchers: [],
+  view: "grid",
+  voucherSearch: "",
+  voucherBranch: "",
+  voucherStatus: "",
+  vouchersLoaded: false,
   date: "today",
   branch: "",
   service: "",
@@ -884,6 +890,23 @@ function bind() {
   $("btn-new").addEventListener("click", openNew);
   $("btn-sync").addEventListener("click", syncNewCards);
   $("btn-excel").addEventListener("click", exportRows);
+  $("nav-job-cards").addEventListener("click", () => showView("grid"));
+  $("nav-vouchers").addEventListener("click", () => showView("vouchers"));
+  $("btn-voucher-refresh").addEventListener("click", () => {
+    loadVouchers(true).catch((error) => toast(error.message, true));
+  });
+  $("voucher-search").addEventListener("input", () => {
+    state.voucherSearch = $("voucher-search").value.trim().toLowerCase();
+    renderVouchers();
+  });
+  $("voucher-branch").addEventListener("change", () => {
+    state.voucherBranch = $("voucher-branch").value;
+    renderVouchers();
+  });
+  $("voucher-status").addEventListener("change", () => {
+    state.voucherStatus = $("voucher-status").value;
+    renderVouchers();
+  });
   $("newjc-close").addEventListener("click", closeNew);
   $("newjc-cancel").addEventListener("click", closeNew);
   $("fs-btn-grid").addEventListener("click", openFs);
@@ -1107,6 +1130,113 @@ window.addEventListener("focus", () => {
   leftPage = false;
   refreshChanges();
 });
+
+function moneyText(value) {
+  if (value == null || value === "") return "";
+  const number = Number(value);
+  if (Number.isNaN(number)) return esc(value);
+  return number.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+}
+
+function showView(name) {
+  state.view = name === "vouchers" ? "vouchers" : "grid";
+  $("view-grid").classList.toggle("on", state.view === "grid");
+  $("view-vouchers").classList.toggle("on", state.view === "vouchers");
+  $("nav-job-cards").classList.toggle("on", state.view === "grid");
+  $("nav-vouchers").classList.toggle("on", state.view === "vouchers");
+  $("btn-sync").style.display = state.view === "grid" ? "" : "none";
+  if (state.view === "vouchers") {
+    fillVoucherFilters();
+    loadVouchers().catch((error) => {
+      $("voucher-body").innerHTML =
+        `<tr><td colspan="14"><div class="loading">${esc(error.message)}</div></td></tr>`;
+    });
+  }
+}
+
+function fillVoucherFilters() {
+  const branch = $("voucher-branch");
+  const status = $("voucher-status");
+  if (!branch || !status || !state.meta) return;
+  const branches = state.meta.branches || [];
+  const statuses = state.meta.voucher_statuses || ["Matched", "No job card", "Check manually"];
+  const keepBranch = state.voucherBranch;
+  const keepStatus = state.voucherStatus;
+  branch.innerHTML = '<option value="">All branches</option>' +
+    branches.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  status.innerHTML = '<option value="">All status</option>' +
+    statuses.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  branch.value = keepBranch;
+  status.value = keepStatus;
+}
+
+async function loadVouchers(force) {
+  if (state.vouchersLoaded && !force) {
+    renderVouchers();
+    return;
+  }
+  $("voucher-body").innerHTML =
+    `<tr><td colspan="14"><div class="loading"><span class="spinner"></span>Loading vouchers…</div></td></tr>`;
+  const response = await fetch("/api/local/vouchers");
+  if (!response.ok) {
+    let message = "The vouchers could not be loaded.";
+    try {
+      const body = await response.json();
+      if (body && body.error) message = body.error;
+    } catch (_) {}
+    throw new Error(message);
+  }
+  const data = await response.json();
+  state.vouchers = Array.isArray(data.vouchers) ? data.vouchers : [];
+  state.vouchersLoaded = true;
+  renderVouchers();
+}
+
+function filteredVouchers() {
+  return state.vouchers.filter((row) => {
+    if (state.voucherBranch && row.branch !== state.voucherBranch) return false;
+    if (state.voucherStatus && row.status !== state.voucherStatus) return false;
+    if (!state.voucherSearch) return true;
+    const hay = [
+      row.voucher_number,
+      row.party,
+      row.registration,
+      row.jc_number,
+      row.voucher_type,
+      row.note,
+      row.status,
+    ].join(" ").toLowerCase();
+    return hay.includes(state.voucherSearch);
+  });
+}
+
+function renderVouchers() {
+  const rows = filteredVouchers();
+  $("voucher-count").textContent = rows.length + " of " + state.vouchers.length;
+  if (!rows.length) {
+    $("voucher-body").innerHTML =
+      `<tr><td colspan="14"><div class="loading">No vouchers yet. Run Compare Write on the demo site.</div></td></tr>`;
+    return;
+  }
+  $("voucher-body").innerHTML = rows.map((row) => `
+    <tr>
+      <td>${esc(row.voucher_number)}</td>
+      <td>${esc(row.on_date)}</td>
+      <td>${esc(row.branch)}</td>
+      <td>${esc(row.voucher_type)}</td>
+      <td class="wrap">${esc(row.party)}</td>
+      <td>${esc(row.registration)}</td>
+      <td>${esc(row.jc_number)}</td>
+      <td>${row.job_card_row == null ? "" : esc(row.job_card_row)}</td>
+      <td>${moneyText(row.labour)}</td>
+      <td>${moneyText(row.spares)}</td>
+      <td>${moneyText(row.total)}</td>
+      <td>${esc(row.status)}</td>
+      <td class="wrap">${esc(row.note)}</td>
+      <td>${esc(row.read_at)}</td>
+    </tr>
+  `).join("");
+}
 
 tick();
 setInterval(tick, 30000);

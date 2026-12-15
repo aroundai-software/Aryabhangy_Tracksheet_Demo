@@ -111,6 +111,20 @@ def fill_post(handler):
     send_json(handler, 200, neonstore.fill_cards(cards))
 
 
+def vouchers_get(handler):
+    send_json(handler, 200, neonstore.list_vouchers())
+
+
+def vouchers_post(handler):
+    body = read_body(handler, limit=8_000_000)
+    vouchers = body.get("vouchers") if isinstance(body, dict) else None
+    if not isinstance(vouchers, list) or not vouchers:
+        raise ValueError("Choose at least one voucher.")
+    if len(vouchers) > 2000:
+        raise ValueError("That update is too large.")
+    send_json(handler, 200, neonstore.upsert_vouchers(vouchers))
+
+
 def sync_post(handler):
     try:
         dates = livesheet.read_dates(neonstore.latest_date())

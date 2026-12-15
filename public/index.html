@@ -10,6 +10,10 @@
   <div id="app" class="app">
     <div class="topbar">
       <div class="brand"><span class="brand-badge">A</span> Arya Bhangy <small>Tracksheet</small></div>
+      <nav class="top-nav" aria-label="Sections">
+        <button type="button" class="top-nav-btn on" id="nav-job-cards" data-view="grid">Job Cards</button>
+        <button type="button" class="top-nav-btn" id="nav-vouchers" data-view="vouchers">Tally Vouchers</button>
+      </nav>
       <div class="right">
         <button type="button" id="btn-sync" class="sync-btn">Get new job cards</button>
         <span id="topbar-clock"></span>
@@ -106,6 +110,43 @@
             </thead>
             <tbody id="grid-body">
               <tr><td colspan="24"><div class="loading"><span class="spinner"></span>Loading job cards…</div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="view-vouchers" class="view">
+        <h1>Tally Vouchers</h1>
+        <div class="subtitle">Demo copy of live table 880 • One row per Tally bill • Key is Voucher Number + Branch</div>
+        <div class="toolbar">
+          <input id="voucher-search" type="text" placeholder="🔍 Search number, party, JC, reg…" style="width: 280px;">
+          <select id="voucher-branch"><option value="">All branches</option></select>
+          <select id="voucher-status"><option value="">All status</option></select>
+          <button type="button" class="fs-btn" id="btn-voucher-refresh">Refresh</button>
+          <span class="count" id="voucher-count"></span>
+        </div>
+        <div class="card" id="voucher-scroll">
+          <table id="voucher-table">
+            <thead>
+              <tr>
+                <th>Voucher Number</th>
+                <th>Date</th>
+                <th>Branch</th>
+                <th>Voucher Type</th>
+                <th>Party</th>
+                <th>Registration</th>
+                <th>JC Number</th>
+                <th>Job Card Row</th>
+                <th>Labour</th>
+                <th>Spares</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>Note</th>
+                <th>Read At</th>
+              </tr>
+            </thead>
+            <tbody id="voucher-body">
+              <tr><td colspan="14"><div class="loading"><span class="spinner"></span>Loading vouchers…</div></td></tr>
             </tbody>
           </table>
         </div>

@@ -1123,12 +1123,14 @@ document.addEventListener("visibilitychange", () => {
   else if (leftPage) {
     leftPage = false;
     refreshChanges();
+    refreshVouchersQuiet();
   }
 });
 window.addEventListener("focus", () => {
   if (!leftPage) return;
   leftPage = false;
   refreshChanges();
+  refreshVouchersQuiet();
 });
 
 function moneyText(value) {
@@ -1147,7 +1149,7 @@ function showView(name) {
   $("btn-sync").style.display = state.view === "grid" ? "" : "none";
   if (state.view === "vouchers") {
     fillVoucherFilters();
-    loadVouchers().catch((error) => {
+    loadVouchers(true).catch((error) => {
       $("voucher-body").innerHTML =
         `<tr><td colspan="14"><div class="loading">${esc(error.message)}</div></td></tr>`;
     });
@@ -1170,26 +1172,42 @@ function fillVoucherFilters() {
   status.value = keepStatus;
 }
 
+let voucherLoadTask = null;
+
+function refreshVouchersQuiet() {
+  if (state.view !== "vouchers") return;
+  loadVouchers(true).catch(() => {});
+}
+
 async function loadVouchers(force) {
   if (state.vouchersLoaded && !force) {
     renderVouchers();
     return;
   }
-  $("voucher-body").innerHTML =
-    `<tr><td colspan="14"><div class="loading"><span class="spinner"></span>Loading vouchers…</div></td></tr>`;
-  const response = await fetch("/api/local/vouchers");
-  if (!response.ok) {
-    let message = "The vouchers could not be loaded.";
-    try {
-      const body = await response.json();
-      if (body && body.error) message = body.error;
-    } catch (_) {}
-    throw new Error(message);
+  if (voucherLoadTask) return voucherLoadTask;
+  const quiet = Boolean(force && state.vouchersLoaded);
+  if (!quiet) {
+    $("voucher-body").innerHTML =
+      `<tr><td colspan="14"><div class="loading"><span class="spinner"></span>Loading vouchers…</div></td></tr>`;
   }
-  const data = await response.json();
-  state.vouchers = Array.isArray(data.vouchers) ? data.vouchers : [];
-  state.vouchersLoaded = true;
-  renderVouchers();
+  voucherLoadTask = (async () => {
+    const response = await fetch("/api/local/vouchers");
+    if (!response.ok) {
+      let message = "The vouchers could not be loaded.";
+      try {
+        const body = await response.json();
+        if (body && body.error) message = body.error;
+      } catch (_) {}
+      throw new Error(message);
+    }
+    const data = await response.json();
+    state.vouchers = Array.isArray(data.vouchers) ? data.vouchers : [];
+    state.vouchersLoaded = true;
+    renderVouchers();
+  })().finally(() => {
+    voucherLoadTask = null;
+  });
+  return voucherLoadTask;
 }
 
 function filteredVouchers() {
@@ -1240,6 +1258,11 @@ function renderVouchers() {
 
 tick();
 setInterval(tick, 30000);
+setInterval(() => {
+  if (state.view !== "vouchers") return;
+  if (document.visibilityState !== "visible") return;
+  refreshVouchersQuiet();
+}, 15000);
 bind();
 load().catch((error) => {
   $("grid-body").innerHTML = `<tr><td colspan="24"><div class="loading">${esc(error.message)}</div></td></tr>`;

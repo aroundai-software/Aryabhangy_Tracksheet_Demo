@@ -118,7 +118,7 @@ def _token():
         LIVE_SITE + "/config.js", headers={"User-Agent": "AryabhangyDemo"}
     )
     try:
-        text = urllib.request.urlopen(request, timeout=READ_TIMEOUT).read().decode("utf-8", "replace")
+        text = urllib.request.urlopen(request, timeout=8).read().decode("utf-8", "replace")
     except (TimeoutError, urllib.error.URLError, OSError) as error:
         raise LiveError("The live Tracksheet could not be read.") from error
     match = re.search(r'TRACKSHEET_TOKEN\s*=\s*"([^"]+)"', text)
@@ -149,7 +149,7 @@ def _get(path, token):
         headers={"Authorization": "Token " + token, "User-Agent": "AryabhangyDemo"},
     )
     try:
-        raw = urllib.request.urlopen(request, timeout=READ_TIMEOUT).read().decode("utf-8", "replace")
+        raw = urllib.request.urlopen(request, timeout=8).read().decode("utf-8", "replace")
     except (TimeoutError, urllib.error.URLError, OSError) as error:
         raise LiveError("The live Tracksheet could not be read.") from error
     try:

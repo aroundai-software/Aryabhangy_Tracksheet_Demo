@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import psycopg2
-from psycopg2.extras import Json, RealDictCursor, execute_values
+from psycopg2.extras import Json, RealDictCursor, execute_batch, execute_values
 
 import server
 
@@ -533,45 +533,133 @@ def latest_date():
     return found
 
 
+_IDENTITY_FIELDS = (
+    "jc_number",
+    "on_date",
+    "registration",
+    "customer_name",
+    "model",
+    "branch",
+    "service_type",
+    "booking_source",
+    "adviser",
+    "technician",
+    "final_inspection",
+    "repeat_complaint",
+)
+
+
+def _identity_changed(current, card):
+    for field in _IDENTITY_FIELDS:
+        left = current[field]
+        right = card[field]
+        if field == "on_date":
+            left = _iso(left)
+            right = _iso(right) if not isinstance(right, str) else right
+        elif field == "repeat_complaint":
+            left = bool(left)
+            right = bool(right)
+        else:
+            left = "" if left is None else str(left)
+            right = "" if right is None else str(right)
+        if left != right:
+            return True
+    return False
+
+
 def add_new_cards(cards):
-    """Insert cards the demo does not already have. Existing rows are not changed."""
+    """Insert new live cards and refresh identity fields on cards already copied.
+
+    Bill Number, Labour, Spares, Total, VAS, Items, Bill Date, and Tally Checked
+    stay as they are on the demo card.
+    """
+    cards = server.unique_live_cards(cards)
     if not cards:
-        return 0
-    values = [
-        (
-            card["source_row_id"], card["jc_number"], card["on_date"], card["registration"],
-            card["customer_name"], card["model"], card["branch"], card["service_type"],
-            card["booking_source"], card["adviser"], card["technician"],
-            card["final_inspection"], card["repeat_complaint"],
-        )
-        for card in cards
-    ]
+        return {"added": 0, "updated": 0}
+    source_ids = [card["source_row_id"] for card in cards]
+    added = 0
+    updated = 0
+    touched = set()
     with connect() as connection:
-        with connection.cursor() as cursor:
-            inserted = execute_values(
-                cursor,
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
                 """
-                INSERT INTO job_cards (
-                    source_row_id, jc_number, on_date, registration, customer_name,
-                    model, branch, service_type, booking_source, adviser, technician,
-                    final_inspection, repeat_complaint, status
-                ) VALUES %s
-                ON CONFLICT (source_row_id) DO NOTHING
-                RETURNING branch, on_date
+                SELECT id, source_row_id, jc_number, on_date, registration, customer_name,
+                       model, branch, service_type, booking_source, adviser, technician,
+                       final_inspection, repeat_complaint
+                FROM job_cards
+                WHERE source_row_id = ANY(%s)
                 """,
-                values,
-                template="(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Received')",
-                fetch=True,
+                (source_ids,),
             )
-            seen = set()
-            for branch, on_date in inserted:
-                key = (branch, _iso(on_date))
-                if key in seen or not key[0] or not key[1]:
+            existing = {row["source_row_id"]: row for row in cursor.fetchall()}
+            to_insert = []
+            to_update = []
+            for card in cards:
+                current = existing.get(card["source_row_id"])
+                if current is None:
+                    to_insert.append(
+                        (
+                            card["source_row_id"], card["jc_number"], card["on_date"],
+                            card["registration"], card["customer_name"], card["model"],
+                            card["branch"], card["service_type"], card["booking_source"],
+                            card["adviser"], card["technician"], card["final_inspection"],
+                            card["repeat_complaint"],
+                        )
+                    )
                     continue
-                seen.add(key)
-                _renumber(cursor, key[0], key[1])
+                if not _identity_changed(current, card):
+                    continue
+                to_update.append(
+                    (
+                        card["jc_number"], card["on_date"], card["registration"],
+                        card["customer_name"], card["model"], card["branch"],
+                        card["service_type"], card["booking_source"], card["adviser"],
+                        card["technician"], card["final_inspection"],
+                        card["repeat_complaint"], current["id"],
+                    )
+                )
+                touched.add((current["branch"], _iso(current["on_date"])))
+                touched.add((card["branch"], card["on_date"]))
+            if to_update:
+                execute_batch(
+                    cursor,
+                    """
+                    UPDATE job_cards SET
+                        jc_number = %s, on_date = %s, registration = %s, customer_name = %s,
+                        model = %s, branch = %s, service_type = %s, booking_source = %s,
+                        adviser = %s, technician = %s, final_inspection = %s,
+                        repeat_complaint = %s, updated_at = NOW()
+                    WHERE id = %s
+                    """,
+                    to_update,
+                    page_size=200,
+                )
+                updated = len(to_update)
+            if to_insert:
+                inserted = execute_values(
+                    cursor,
+                    """
+                    INSERT INTO job_cards (
+                        source_row_id, jc_number, on_date, registration, customer_name,
+                        model, branch, service_type, booking_source, adviser, technician,
+                        final_inspection, repeat_complaint, status
+                    ) VALUES %s
+                    ON CONFLICT (source_row_id) DO NOTHING
+                    RETURNING branch, on_date
+                    """,
+                    to_insert,
+                    template="(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Received')",
+                    fetch=True,
+                )
+                added = len(inserted or [])
+                for row in inserted or []:
+                    touched.add((row["branch"], _iso(row["on_date"])))
+            for branch, on_date in touched:
+                if branch and on_date:
+                    _renumber(cursor, branch, on_date)
         connection.commit()
-    return len(inserted)
+    return {"added": added, "updated": updated}
 
 
 def changed_cards(since):

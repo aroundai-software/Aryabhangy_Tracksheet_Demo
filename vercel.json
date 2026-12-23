@@ -2,5 +2,10 @@
   "regions": ["sin1"],
   "rewrites": [
     { "source": "/api/local/cards/:id", "destination": "/api/local/cards?id=:id" }
-  ]
+  ],
+  "functions": {
+    "api/local/sync.py": {
+      "maxDuration": 60
+    }
+  }
 }

@@ -1,9 +1,10 @@
-"""Read new Job Cards from the live Tracksheet. Never writes to that site."""
+"""Read Job Cards from the live Tracksheet. Never writes to that site."""
 
 import json
 import re
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -13,17 +14,22 @@ TABLE_ID = 561
 DATE_FIELD = 5256
 MAX_PAGES = 10
 MAX_DAYS = 31
+DAY_WORKERS = 12
+READ_TIMEOUT = 20
 
 
 class LiveError(RuntimeError):
     pass
 
 
-def read_dates(latest):
+def read_dates(latest=None):
+    """Read the last 31 days so an existing demo card can pick up a live JC change.
+
+    ``latest`` is kept for the older caller. The window always ends today.
+    """
+    del latest
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-    start = today if latest is None or latest > today else latest
-    if (today - start).days > MAX_DAYS - 1:
-        start = today - timedelta(days=MAX_DAYS - 1)
+    start = today - timedelta(days=MAX_DAYS - 1)
     days = []
     current = start
     while current <= today:
@@ -37,16 +43,25 @@ def cards_on(days):
         return []
     token = _token()
     found = []
-    for day in days:
-        query = (
-            f"/api/database/rows/table/{TABLE_ID}/"
-            f"?user_field_names=true&size=200&page=1"
-            f"&filter__field_{DATE_FIELD}__date_equal={day.isoformat()}"
-        )
-        for row in _pages(query, token):
-            card = _card(row)
-            if card is not None:
-                found.append(card)
+    workers = max(1, min(DAY_WORKERS, len(days)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_cards_on_day, day, token) for day in days]
+        for future in as_completed(futures):
+            found.extend(future.result())
+    return found
+
+
+def _cards_on_day(day, token):
+    query = (
+        f"/api/database/rows/table/{TABLE_ID}/"
+        f"?user_field_names=true&size=200&page=1"
+        f"&filter__field_{DATE_FIELD}__date_equal={day.isoformat()}"
+    )
+    found = []
+    for row in _pages(query, token):
+        card = _card(row)
+        if card is not None:
+            found.append(card)
     return found
 
 
@@ -103,7 +118,7 @@ def _token():
         LIVE_SITE + "/config.js", headers={"User-Agent": "AryabhangyDemo"}
     )
     try:
-        text = urllib.request.urlopen(request, timeout=8).read().decode("utf-8", "replace")
+        text = urllib.request.urlopen(request, timeout=READ_TIMEOUT).read().decode("utf-8", "replace")
     except (TimeoutError, urllib.error.URLError, OSError) as error:
         raise LiveError("The live Tracksheet could not be read.") from error
     match = re.search(r'TRACKSHEET_TOKEN\s*=\s*"([^"]+)"', text)
@@ -134,7 +149,7 @@ def _get(path, token):
         headers={"Authorization": "Token " + token, "User-Agent": "AryabhangyDemo"},
     )
     try:
-        raw = urllib.request.urlopen(request, timeout=8).read().decode("utf-8", "replace")
+        raw = urllib.request.urlopen(request, timeout=READ_TIMEOUT).read().decode("utf-8", "replace")
     except (TimeoutError, urllib.error.URLError, OSError) as error:
         raise LiveError("The live Tracksheet could not be read.") from error
     try:

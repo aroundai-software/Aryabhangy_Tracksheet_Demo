@@ -292,15 +292,111 @@ def latest_on_date():
     return datetime.strptime(found, "%Y-%m-%d").date()
 
 
+_IDENTITY_FIELDS = (
+    "jc_number",
+    "on_date",
+    "registration",
+    "customer_name",
+    "model",
+    "branch",
+    "service_type",
+    "booking_source",
+    "adviser",
+    "technician",
+    "final_inspection",
+    "repeat_complaint",
+)
+
+
+def _identity_changed(current, card):
+    for field in _IDENTITY_FIELDS:
+        left = current[field]
+        right = card[field]
+        if field == "repeat_complaint":
+            left = bool(left)
+            right = bool(right)
+        else:
+            left = "" if left is None else str(left)
+            right = "" if right is None else str(right)
+        if left != right:
+            return True
+    return False
+
+
+def unique_live_cards(cards):
+    found = {}
+    for card in cards or []:
+        found[card["source_row_id"]] = card
+    return list(found.values())
+
+
 def add_live_cards(cards):
-    """Insert cards this local copy does not already have. Existing rows stay as they are."""
+    """Insert new live cards and refresh identity fields on cards already copied.
+
+    Bill Number, Labour, Spares, Total, VAS, Items, Bill Date, and Tally Checked
+    stay as they are on the local card. JC numbers move through a temporary
+    value first, because this local table keeps JC numbers unique. Existing
+    cards are updated before a new card is inserted, so a vacated JC can be
+    reused on the same sync.
+    """
+    cards = unique_live_cards(cards)
     if not cards:
-        return 0
+        return {"added": 0, "updated": 0}
     added = 0
+    updated = 0
     touched = set()
     now = datetime.now().isoformat(timespec="seconds")
     with connect() as con:
+        existing = {
+            row["source_row_id"]: row
+            for row in con.execute(
+                """
+                SELECT id, source_row_id, jc_number, on_date, registration, customer_name,
+                       model, branch, service_type, booking_source, adviser, technician,
+                       final_inspection, repeat_complaint
+                FROM job_cards
+                WHERE source_row_id IS NOT NULL
+                """
+            )
+        }
+        changing = []
         for card in cards:
+            current = existing.get(card["source_row_id"])
+            if current is not None and _identity_changed(current, card):
+                changing.append((current, card))
+        for current, _card in changing:
+            con.execute(
+                "UPDATE job_cards SET jc_number = ? WHERE id = ?",
+                (f"~{current['id']}", current["id"]),
+            )
+        for card in cards:
+            current = existing.get(card["source_row_id"])
+            if current is None or not _identity_changed(current, card):
+                continue
+            previous = (current["branch"], current["on_date"])
+            con.execute(
+                """
+                UPDATE job_cards SET
+                    jc_number = ?, on_date = ?, registration = ?, customer_name = ?,
+                    model = ?, branch = ?, service_type = ?, booking_source = ?,
+                    adviser = ?, technician = ?, final_inspection = ?,
+                    repeat_complaint = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    card["jc_number"], card["on_date"], card["registration"],
+                    card["customer_name"], card["model"], card["branch"],
+                    card["service_type"], card["booking_source"], card["adviser"],
+                    card["technician"], card["final_inspection"],
+                    1 if card["repeat_complaint"] else 0, now, current["id"],
+                ),
+            )
+            updated += 1
+            touched.add(previous)
+            touched.add((card["branch"], card["on_date"]))
+        for card in cards:
+            if card["source_row_id"] in existing:
+                continue
             cursor = con.execute(
                 """
                 INSERT INTO job_cards (
@@ -328,9 +424,10 @@ def add_live_cards(cards):
                 added += 1
                 touched.add((card["branch"], card["on_date"]))
         for branch, on_date in touched:
-            renumber(con, branch, on_date)
+            if branch and on_date:
+                renumber(con, branch, on_date)
         con.commit()
-    return added
+    return {"added": added, "updated": updated}
 
 
 def _stored_text(row, name):
@@ -1154,10 +1251,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             dates = livesheet.read_dates(latest_on_date())
             cards = livesheet.cards_on(dates)
-            added = add_live_cards(cards)
+            summary = add_live_cards(cards)
         except livesheet.LiveError as error:
             raise ValueError(str(error)) from error
-        self.send_json(200, {"added": added})
+        self.send_json(200, summary)
 
     def create_card(self):
         body = self.read_body()

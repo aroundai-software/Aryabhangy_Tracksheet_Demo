@@ -131,10 +131,10 @@ def sync_post(handler):
     try:
         dates = livesheet.read_dates(neonstore.latest_date())
         cards = livesheet.cards_on(dates)
-        added = neonstore.add_new_cards(cards)
+        summary = neonstore.add_new_cards(cards)
     except livesheet.LiveError as error:
         raise ValueError(str(error)) from error
-    send_json(handler, 200, {"added": added})
+    send_json(handler, 200, summary)
 
 
 def meta_get(handler):

@@ -1051,11 +1051,17 @@ async function syncNewCards() {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "The new job cards could not be added.");
     const added = Number(data.added) || 0;
-    if (added === 0) {
+    const updated = Number(data.updated) || 0;
+    if (added === 0 && updated === 0) {
       toast("No new job cards.");
       return;
     }
-    toast(added === 1 ? "1 new job card added." : added + " new job cards added.");
+    const parts = [];
+    if (added === 1) parts.push("1 new job card added");
+    else if (added > 1) parts.push(added + " new job cards added");
+    if (updated === 1) parts.push("1 job card refreshed");
+    else if (updated > 1) parts.push(updated + " job cards refreshed");
+    toast(parts.join(". ") + ".");
     await load();
   } catch (error) {
     toast(error.message, true);

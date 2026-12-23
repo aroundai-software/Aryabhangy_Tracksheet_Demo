@@ -1167,7 +1167,7 @@ function fillVoucherFilters() {
   const status = $("voucher-status");
   if (!branch || !status || !state.meta) return;
   const branches = state.meta.branches || [];
-  const statuses = state.meta.voucher_statuses || ["Matched", "No job card", "Check manually"];
+  const statuses = state.meta.voucher_statuses || ["Matched", "No job card", "Check manually", "Ignored"];
   const keepBranch = state.voucherBranch;
   const keepStatus = state.voucherStatus;
   branch.innerHTML = '<option value="">All branches</option>' +

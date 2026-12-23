@@ -65,7 +65,7 @@ BOOKINGS = [
     "Insurance Claim",
 ]
 STATUSES = ["Received", "Pending", "Delivered", "Cancelled"]
-VOUCHER_STATUSES = ["Matched", "No job card", "Check manually"]
+VOUCHER_STATUSES = ["Matched", "No job card", "Check manually", "Ignored"]
 INSPECTIONS = ["OK", "Not OK"]
 PAYMENTS = [
     "Cash",
@@ -481,9 +481,10 @@ def choice(field, value):
     return {"id": index, "value": value, "color": "blue"}
 
 
-def baserow_row(row):
-    item = row_dict(row)
+def baserow_card(item):
+    """One job card in the live Tracksheet read shape, including Compare write fields."""
     vas = [choice("VAS Canvassed", name) for name in item["vas"]]
+    total = item.get("bill_amount")
     return {
         "id": item["id"],
         "order": f"{item['id']}.00000000000000000000",
@@ -505,6 +506,9 @@ def baserow_row(row):
         "Labour": item["labour"],
         "Spares": item["spares"],
         "Bill Amount": item["bill_amount"],
+        "Total": total,
+        "Bill Date": item.get("bill_date") or "",
+        "Tally Checked": item.get("tally_checked") or "",
         "Payment Mode": choice("Payment Mode", item["payment_mode"]),
         "VAS Canvassed": vas,
         "Items": item["items"],
@@ -513,6 +517,10 @@ def baserow_row(row):
         "Day Serial": item["day_serial"],
         "Delivery Date": item["delivered_on"],
     }
+
+
+def baserow_row(row):
+    return baserow_card(row_dict(row))
 
 
 def field_list():
@@ -535,6 +543,9 @@ def field_list():
         (5271, "Labour", "number", None),
         (5272, "Spares", "number", None),
         (5273, "Bill Amount", "number", None),
+        (8536, "Total", "number", None),
+        (8537, "Bill Date", "text", None),
+        (8538, "Tally Checked", "text", None),
         (5274, "Payment Mode", "single_select", PAYMENTS),
         (5275, "VAS Canvassed", "multiple_select", VAS_OPTIONS),
         (5278, "Items", "long_text", None),
@@ -946,6 +957,26 @@ def clean_voucher_payload(item):
     }
 
 
+def _voucher_amount(value):
+    if value is None or value == "":
+        return 0.0
+    try:
+        return round(abs(float(value)), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _keep_ignored(current, item, restore):
+    """Keep Status Ignored and the reason while the stored Total is unchanged."""
+    if restore or current is None:
+        return False
+    if str(current["status"] or "").strip() != "Ignored":
+        return False
+    if str(item.get("status") or "").strip() == "Ignored":
+        return False
+    return _voucher_amount(current["total"]) == _voucher_amount(item.get("total"))
+
+
 def upsert_vouchers(con, vouchers):
     """Create or update by Voucher Number + Branch. Matches live table 880."""
     results = []
@@ -962,6 +993,16 @@ def upsert_vouchers(con, vouchers):
         key = {"voucher_number": number, "branch": branch}
         try:
             item = clean_voucher_payload(raw)
+            current = con.execute(
+                """
+                SELECT status, note, total FROM tally_vouchers
+                WHERE voucher_number = ? AND branch = ?
+                """,
+                (item["voucher_number"], item["branch"]),
+            ).fetchone()
+            if _keep_ignored(current, item, bool((raw or {}).get("Restore"))):
+                item["status"] = "Ignored"
+                item["note"] = current["note"] or ""
             con.execute(
                 """
                 INSERT INTO tally_vouchers (

@@ -177,33 +177,4 @@ def rows_get(handler):
 
 
 def _baserow(item):
-    vas = [server.choice("VAS Canvassed", name) for name in item["vas"]]
-    return {
-        "id": item["id"],
-        "order": f"{item['id']}.00000000000000000000",
-        "JC Number": item["jc_number"],
-        "Date": item["on_date"],
-        "Registration": item["registration"],
-        "Customer Name": item["customer_name"],
-        "Model": item["model"],
-        "Branch": server.choice("Branch", item["branch"]),
-        "Serviced At": server.choice("Serviced At", item["serviced_at"]),
-        "Service Type": server.choice("Service Type", item["service_type"]),
-        "Booking Source": server.choice("Booking Source", item["booking_source"]),
-        "Adviser": item["adviser"],
-        "Technician": item["technician"],
-        "Status": server.choice("Status", item["status"]),
-        "Final Inspection": server.choice("Final Inspection", item["final_inspection"]),
-        "Claim": server.choice("Claim", item["claim"]),
-        "Bill Number": item["bill_number"],
-        "Labour": item["labour"],
-        "Spares": item["spares"],
-        "Bill Amount": item["bill_amount"],
-        "Payment Mode": server.choice("Payment Mode", item["payment_mode"]),
-        "VAS Canvassed": vas,
-        "Items": item["items"],
-        "Complaints / Remarks": item["remarks"],
-        "Repeat Complaint": item["repeat_complaint"],
-        "Day Serial": item["day_serial"],
-        "Delivery Date": item["delivered_on"],
-    }
+    return server.baserow_card(item)

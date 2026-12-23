@@ -397,6 +397,17 @@ def upsert_vouchers(vouchers):
                     item = server.clean_voucher_payload(raw)
                     cursor.execute(
                         """
+                        SELECT status, note, total FROM tally_vouchers
+                        WHERE voucher_number = %s AND branch = %s
+                        """,
+                        (item["voucher_number"], item["branch"]),
+                    )
+                    current = cursor.fetchone()
+                    if server._keep_ignored(current, item, bool((raw or {}).get("Restore"))):
+                        item["status"] = "Ignored"
+                        item["note"] = current["note"] or ""
+                    cursor.execute(
+                        """
                         INSERT INTO tally_vouchers (
                             voucher_number, on_date, branch, voucher_type, party,
                             registration, jc_number, job_card_row, labour, spares,
